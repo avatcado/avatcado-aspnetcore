@@ -195,6 +195,13 @@ jobs:
           python3 -I -S -B - <<'PY'
           import hashlib, http.client, json, os, pathlib, secrets
 
+          class SubmitFailure(Exception):
+              def __init__(self, status):
+                  self.category = 'transport'
+                  if type(status) is int:
+                      group = {3: 'redirect', 4: 'client', 5: 'server'}.get(status // 100, 'unexpected')
+                      self.category = {401: 'auth', 403: 'auth', 409: 'conflict', 429: 'throttled'}.get(status, group)
+
           def send(url, headers, body):
               con = http.client.HTTPSConnection('www.nuget.org', timeout=60)
               try:
@@ -210,15 +217,21 @@ jobs:
               boundary = ('--' + token).encode('ascii')
               body = (boundary + b'\r\nContent-Disposition: form-data; name="package"; filename="reviewed.nupkg"\r\n'
                       b'Content-Type: application/octet-stream\r\n\r\n' + package + b'\r\n' + boundary + b'--\r\n')
-              headers = {'X-NuGet-ApiKey': key, 'User-Agent': 'Avatcado NuGet publisher',
+              headers = {'X-NuGet-ApiKey': key, 'X-NuGet-Protocol-Version': '4.1.0', 'User-Agent': 'Avatcado NuGet publisher',
                          'Content-Type': 'multipart/form-data; boundary=' + token}
-              if submit('https://www.nuget.org/api/v2/package', headers, body) not in (201, 202):
-                  raise ValueError()
+              try:
+                  status = submit('https://www.nuget.org/api/v2/package', headers, body)
+              except Exception:
+                  raise SubmitFailure(None) from None
+              if status not in (201, 202):
+                  raise SubmitFailure(status)
 
           if __name__ == '__main__':
               try:
                   approved = pathlib.Path(os.environ['RUNNER_TEMP']) / 'reviewed.nupkg'
                   publish(os.environ, approved.read_bytes(), os.environ.pop('NUGET_API_KEY'), send)
+              except SubmitFailure as failure:
+                  raise SystemExit('NuGet stage=submit category=' + failure.category) from None
               except Exception:
-                  raise SystemExit('Check NuGet processing and public metadata before any recovery.')
+                  raise SystemExit('NuGet stage=prepare category=input') from None
           PY
