@@ -1,0 +1,51 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: .NET 10 and 11
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+      DOTNET_GENERATE_ASPNET_CERTIFICATE: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Check C# formatting
+        run: dotnet format whitespace . --folder --exclude '**/bin/**' '**/obj/**' --verify-no-changes
+      - name: Verify ASP.NET Core and installed consumers
+        env:
+          AVATCADO_DOTNET_REVISION: ${{ vars.AVATCADO_DOTNET_REVISION }}
+        run: sh scripts/check.sh "$RUNNER_TEMP/dist"
+      - name: Identify the verified NuGet package
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=("$RUNNER_TEMP"/dist/*.nupkg)
+          [[ ${#files[@]} == 1 && -f "${files[0]}" && ! -L "${files[0]}" ]]
+          file="${files[0]}"
+          name=$(basename "$file")
+          [[ "$name" =~ ^Avatcado\.AspNetCore\.[0-9]+\.[0-9]+\.[0-9]+\.nupkg$ ]]
+          echo "file=$name" >> "$GITHUB_OUTPUT"
+          echo "digest=$(sha256sum "$file" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: candidate-${{ github.sha }}-${{ steps.package.outputs.digest }}-${{ steps.package.outputs.file }}
+          path: ${{ runner.temp }}/dist/${{ steps.package.outputs.file }}
+          if-no-files-found: error
+          retention-days: 7
