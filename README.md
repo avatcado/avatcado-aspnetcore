@@ -4,7 +4,7 @@ Check VAT, GST and EORI registrations in a checkout, validate local form input a
 
 ## Install
 
-This repository contains the `0.1.0` release candidate. Until both packages are published, use the [local package verification instructions](CONTRIBUTING.md). Once available on NuGet, add the integration to an ASP.NET Core 10 or 11 project.
+This guide covers 0.1.0. Add the integration to an ASP.NET Core 10 or 11 project. To test a local build, follow the [package verification instructions](CONTRIBUTING.md).
 
 ```sh
 dotnet add package Avatcado.AspNetCore --version 0.1.0

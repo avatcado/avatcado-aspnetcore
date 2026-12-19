@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-The first `0.1.0` candidate targets ASP.NET Core 10 and 11.
+## 0.1.0
+
+Version `0.1.0` targets ASP.NET Core 10 and 11.
 
 - Bind and validate server options at startup with request-scoped SDK clients and customizable HTTP handlers.
 - Check VAT, GST and EORI formats through DataAnnotations and explicitly request remote verification.
