@@ -30,12 +30,15 @@ static void CheckPackage(string path)
     using var archive = ZipFile.OpenRead(path);
     var expected = new HashSet<string>(StringComparer.Ordinal)
     {
-        "_rels/.rels", "[Content_Types].xml", $"{Id}.nuspec", "LICENSE", "README.md",
+        "_rels/.rels", "[Content_Types].xml", $"{Id}.nuspec", "LICENSE", "README.md", "icon.png",
         $"lib/net10.0/{Id}.dll", $"lib/net10.0/{Id}.xml",
         "package/services/metadata/core-properties/nuget.psmdcp"
     };
     Require(archive.Entries.Count == expected.Count && expected.SetEquals(archive.Entries.Select(item => item.FullName)),
         "Unexpected or missing package files.");
+    using (var icon = archive.GetEntry("icon.png")!.Open())
+        Require(Convert.ToHexStringLower(SHA256.HashData(icon)) == "f06180c7342c66525bf090178cec267b57d0e5047a5ff6d30a336f899a7b24c6",
+            "The embedded icon differs from the approved Avatcado logo.");
     foreach (var name in new[] { "README.md", "LICENSE", $"lib/net10.0/{Id}.dll", $"lib/net10.0/{Id}.xml" })
     {
         var local = name.StartsWith("lib/", StringComparison.Ordinal)
@@ -52,6 +55,9 @@ static void CheckPackage(string path)
     var dependency = metadata.Descendants(ns + "dependency").Single();
     Require(metadata.Element(ns + "id")!.Value == Id && metadata.Element(ns + "version")!.Value == Version
         && metadata.Element(ns + "license")!.Value == "MIT" && metadata.Element(ns + "readme")!.Value == "README.md"
+        && metadata.Elements(ns + "icon").Select(icon => icon.Value).SequenceEqual(["icon.png"])
+        && !metadata.Elements(ns + "iconUrl").Any()
+        && metadata.Element(ns + "authors")?.Value == "Remco de Jongh"
         && (string?)dependency.Attribute("id") == "Avatcado"
         && (string?)dependency.Attribute("version") == "[0.1.0, 0.2.0)"
         && (string?)metadata.Descendants(ns + "frameworkReference").Single().Attribute("name") == "Microsoft.AspNetCore.App", "Package metadata mismatch.");
@@ -67,16 +73,34 @@ CheckTests(test10, "10.0");
 CheckTests(test11, "11.0");
 CheckPackage(file);
 
-var badPackage = Path.Combine(scratch, "incomplete.nupkg");
-File.Copy(file, badPackage);
-using (var zip = ZipFile.Open(badPackage, ZipArchiveMode.Update))
-    zip.GetEntry($"lib/net10.0/{Id}.dll")!.Delete();
-try
+void RejectMutation(string name, Action<ZipArchive> mutate)
 {
-    CheckPackage(badPackage);
-    throw new InvalidOperationException("The broken package passed verification.");
+    var badPackage = Path.Combine(scratch, name + ".nupkg");
+    File.Copy(file, badPackage);
+    using (var zip = ZipFile.Open(badPackage, ZipArchiveMode.Update))
+        mutate(zip);
+    try
+    {
+        CheckPackage(badPackage);
+        throw new InvalidOperationException("The broken package passed verification.");
+    }
+    catch (InvalidDataException) { }
 }
-catch (InvalidDataException) { }
+
+RejectMutation("incomplete", zip => zip.GetEntry($"lib/net10.0/{Id}.dll")!.Delete());
+RejectMutation("changed-icon", zip =>
+{
+    using var icon = zip.GetEntry("icon.png")!.Open();
+    icon.WriteByte(0);
+});
+RejectMutation("wrong-icon-path", zip =>
+{
+    using var spec = zip.GetEntry($"{Id}.nuspec")!.Open();
+    var document = XDocument.Load(spec);
+    document.Descendants(document.Root!.Name.Namespace + "icon").Single().Value = "missing.png";
+    spec.SetLength(0);
+    document.Save(spec);
+});
 
 var incomplete = XDocument.Load(test10);
 incomplete.Descendants("test").First().SetAttributeValue("result", "Skip");
